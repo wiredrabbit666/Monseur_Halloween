@@ -77,7 +77,10 @@ class Mouth:
         out[len(chunk):, 0] = 0
         if self.level is not None:
             rms = float(np.sqrt(np.mean(chunk * chunk))) if len(chunk) else 0.0
-            self.level.value = min(1.0, rms * 5)
+            # her words sit around -8 dB and the gaps between them around
+            # -22 dB; spread that over 0..1 so the eyes can show each word
+            db = 20 * np.log10(rms + 1e-6)
+            self.level.value = min(1.0, max(0.0, (db + 28) / 22)) ** 1.5
         if len(chunk) < frames:
             raise sd.CallbackStop
 

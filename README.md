@@ -137,6 +137,9 @@ then press `f`.
 The eyes belong to **Dragon**, a friendly girl dragon who badly wants to be fearsome, hates it when
 people run away, and is still cross about the knight who poked her with a pointy stick. She greets
 people who walk up, chats with anyone who talks to her, and mutters to herself when alone.
+So people can tell the voice is hers, her eyes dim while she thinks and glow in waves that ripple
+out from the pupils as she speaks (tune it with `THINK_DIM`, `SPEAK_GLOW` and `RIPPLE_S` in
+`cat_eyes.py`).
 
 It all runs on your computer: a microphone, speech recognition (Whisper), a small language model
 (Llama 3.2 3B) for her answers, and a synthetic voice (Piper) with dragon effects. Nothing goes to

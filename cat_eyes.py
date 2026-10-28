@@ -73,6 +73,15 @@ PUPIL_CURVE = 1.0
 # the iris streaks converge on the pupil's outline, so the iris is pre-rendered
 # for each pupil width in steps of this fraction of the iris radius
 IRIS_STREAK_STEP = 0.01
+# Dragon's voice shows in the iris (see VoiceGlow): it dims to THINK_DIM of
+# its brightness while she thinks, and while she talks her loudness ripples
+# out from the pupil to the rim in RIPPLE_S, brightening by up to SPEAK_GLOW.
+# VOICE_LAG_S holds the glow back to line up with the speaker's delay.
+THINK_DIM = 0.55
+SPEAK_GLOW = 0.9
+RIPPLE_S = 0.35
+VOICE_LAG_S = 0.1
+GLOW_RINGS = 48  # radial steps of the ripple
 SHIFT = 4  # sub-pixel bits for cv2 drawing, keeps slow gaze motion smooth
 ONE = 1 << SHIFT
 
@@ -134,6 +143,35 @@ def blend(dst, src, alpha, cx, cy):
     dst[dy0:dy1, dx0:dx1] = (roi * (1 - a) + s * a).astype(np.uint8)
 
 
+class VoiceGlow:
+    """Turns Dragon's state and voice loudness into an iris brightness for
+    each ring from the pupil (0) to the rim (GLOW_RINGS - 1). Each frame's
+    loudness starts at the pupil and moves outward, so the iris shows the
+    shape of her voice as waves; a single multiply per iris pixel."""
+
+    def __init__(self):
+        self.dim = 1.0
+        self.env = 0.0
+        self.times, self.levels = [], []
+        # how long ago each ring's sound left the pupil: oldest at the rim
+        self._delays = VOICE_LAG_S + np.linspace(0, RIPPLE_S, GLOW_RINGS)
+
+    def update(self, thinking, level, now, dt):
+        """Returns the brightness per ring, or None when the iris is plain."""
+        self.dim = smooth(self.dim, THINK_DIM if thinking else 1.0, dt, 0.25)
+        # rise with each syllable, fall a little slower so waves read as bands
+        self.env = level if level > self.env else smooth(self.env, level, dt, 0.03)
+        self.times.append(now)
+        self.levels.append(self.env)
+        cutoff = now - VOICE_LAG_S - RIPPLE_S - 0.1
+        while self.times[0] < cutoff:
+            del self.times[0], self.levels[0]
+        if abs(self.dim - 1) < 0.01 and max(self.levels) < 0.01:
+            return None
+        wave = np.interp(now - self._delays, self.times, self.levels, left=0.0)
+        return (self.dim * (1 + SPEAK_GLOW * wave)).astype(np.float32)
+
+
 def fp(x, y):
     return int(round(x * ONE)), int(round(y * ONE))
 
@@ -148,6 +186,9 @@ class CatEyes:
         self.eyes = [((int(width * 0.3), int(height * 0.5)), 12),
                      ((int(width * 0.7), int(height * 0.5)), -12)]
         self._irises = {}
+        yy, xx = np.mgrid[-self.iris_r:self.iris_r + 1, -self.iris_r:self.iris_r + 1]
+        rho = np.minimum(np.hypot(xx, yy) / self.iris_r, 1)
+        self._ring = np.round(rho * (GLOW_RINGS - 1)).astype(np.intp)  # VoiceGlow ring per pixel
         # pre-render the slit's full range (0.08..0.45, see main) so pupil
         # changes don't stutter; ~40 ms per width
         for pupil in np.arange(0.08, 0.455, IRIS_STREAK_STEP):
@@ -162,12 +203,17 @@ class CatEyes:
             self._irises[key] = make_iris(r, key * step, r * PUPIL_SIZE[1])
         return self._irises[key]
 
-    def render(self, gaze, pupil, openness):
+    def render(self, gaze, pupil, openness, glow=None):
         """gaze: (x, y) in [-1, 1]; pupil: slit half-width as a fraction of
-        the iris radius; openness: 1 open, 0 closed."""
+        the iris radius; openness: 1 open, 0 closed; glow: iris brightness
+        per ring from VoiceGlow, or None."""
         canvas = np.full((self.h, self.w, 3), FUR, np.uint8)
+        pw = max(2.0, self.iris_r * pupil * PUPIL_SIZE[0])
+        iris, alpha = self._iris(pw)
+        if glow is not None:  # both eyes share one lit iris
+            iris = np.minimum(iris * glow[self._ring][..., None], 255)
         for center, tilt in self.eyes:
-            self._eye(canvas, center, tilt, gaze, pupil, openness)
+            self._eye(canvas, center, tilt, gaze, pw, iris, alpha, openness)
         return canvas
 
     def _lids(self, c, tilt, upper, lower):
@@ -184,7 +230,7 @@ class CatEyes:
             curves.append(np.round(pts * ONE).astype(np.int32))
         return curves
 
-    def _eye(self, canvas, center, tilt, gaze, pupil, openness):
+    def _eye(self, canvas, center, tilt, gaze, pw, iris, alpha, openness):
         rx, ry, r = self.rx, self.ry, self.iris_r
         half = int(rx * EYE_WIDTH) + self.pad
         size = 2 * half
@@ -192,8 +238,7 @@ class CatEyes:
 
         layer = np.full((size, size, 3), SCLERA, np.uint8)
         ix, iy = c[0] + gaze[0] * rx * GAZE_RANGE[0], c[1] + gaze[1] * ry * GAZE_RANGE[1]
-        pw = max(2.0, r * pupil * PUPIL_SIZE[0])
-        blend(layer, *self._iris(pw), ix, iy)
+        blend(layer, iris, alpha, ix, iy)
         t = np.linspace(-1, 1, 61)
         side = pw * (1 - t * t) ** PUPIL_CURVE
         outline = np.concatenate([np.stack([ix + side, iy + t * r * PUPIL_SIZE[1]], 1),
@@ -311,6 +356,7 @@ def main():
     worker.start()
     eyes = CatEyes(args.width, args.height)
     voice = VoiceLink(VoiceConfig(mic=args.mic, speaker=args.speaker), args.voice)
+    glow = VoiceGlow()
 
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
     dark_title_bar(WINDOW)
@@ -363,7 +409,9 @@ def main():
                 else:
                     openness = 1 - math.sin(math.pi * phase)
 
-            img = eyes.render(gaze, pupil, openness)
+            level = voice.level.value if voice.alive else 0.0  # a crash can leave it set
+            lit = glow.update(voice.state == THINKING, level, now, dt)
+            img = eyes.render(gaze, pupil, openness, lit)
             if show_cam and frame is not None:
                 view = frame.copy()
                 draw_points(view, points, primary, labels=False)
