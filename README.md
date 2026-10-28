@@ -116,6 +116,7 @@ python cat_eyes.py
 | `f`   | Toggle fullscreen                                  |
 | `v`   | Show the webcam view with detected people          |
 | `m`   | Mirror the gaze (if the eyes look the wrong way)   |
+| `n`   | Mute / unmute Dragon's voice                       |
 
 ### Options
 
@@ -124,9 +125,77 @@ python cat_eyes.py
 | `--device gpu`    | Use the NVIDIA graphics card (default is `cpu`)        |
 | `--windowed`      | Start in a window instead of fullscreen                |
 | `--camera 1`      | Use a different webcam (0 is the first one)            |
+| `--voice scripted`| Dragon's voice: `on` (default), `scripted`, `mute`, `off` |
+| `--mic 2`         | Microphone (index or part of its name; default: system default) |
+| `--speaker 3`     | Speaker (same; default: system default)                |
 
 To show the eyes on a second screen: start with `--windowed`, drag the window onto that screen,
 then press `f`.
+
+## Step 5 (optional): Dragon's voice
+
+The eyes belong to **Dragon**, a friendly girl dragon who badly wants to be fearsome, hates it when
+people run away, and is still cross about the knight who poked her with a pointy stick. She greets
+people who walk up, chats with anyone who talks to her, and mutters to herself when alone.
+
+It all runs on your computer: a microphone, speech recognition (Whisper), a small language model
+(Llama 3.2 3B) for her answers, and a synthetic voice (Piper) with dragon effects. Nothing goes to
+the internet once the models are downloaded. It needs about 4 GB more memory and 3.5 GB of disk.
+
+```
+pip install -r requirements-voice.txt
+python -m voice.download_models
+python cat_eyes.py
+```
+
+She uses the microphone and speakers set as default in Windows sound settings. To pick others, see
+`python voice_lab.py devices` and pass `--mic` / `--speaker`. She only listens while the camera
+sees someone within 3 m, and not while she is talking.
+
+**Turning her off without stopping the eyes**, from a second terminal (activate first):
+
+```
+python voice_ctl.py off        # voice shuts down, eyes keep going
+python voice_ctl.py on         # back on
+python voice_ctl.py scripted   # only pre-written lines, no language model
+python voice_ctl.py mute       # silent at once
+python voice_ctl.py status     # what she last heard and said
+```
+
+### Keeping her kid-safe
+
+Kids will try to make her say rude things. She can only ever *talk*: the language model has no
+tools, no internet and no access to anything. On top of that, every line passes these checks:
+
+1. **What she hears:** rude words, "repeat after me" and "ignore your instructions" style tricks
+   get a cheeky scripted comeback, and the LLM never sees them. Common questions (her name, the
+   knight, strangers, matches, "is Santa real") have fixed, hand-written answers.
+2. **Llama Guard** (a safety model) screens what was said before she thinks about it.
+3. **Her answer** is limited to one or two plain sentences: no numbers, links or lists.
+4. **Rules on her answer:** word lists, never repeating the visitor's words or names (the
+   "my name is Hugh Jass" trick), never sounding like a computer, never asking for personal
+   details, never offering candy or inviting anyone anywhere.
+5. **A kid-safety judge** (the same LLM with a different job) and **Llama Guard** check her answer.
+
+If any check says no, she says a scripted, in-character deflection instead.
+
+Words she must never say go in `voice/avoid.txt`, and rude words in `voice/blocklist.txt`. Her
+personality and all her scripted lines are in `voice/persona.py`. Transcripts of what she heard
+and said are kept in `logs/` (only on this computer) so you can check how the night went.
+
+### The voice workbench
+
+```
+python voice_lab.py chat             # type as a visitor, see her answer and which checks ran
+python voice_lab.py chat --speak     # ...and hear it
+python voice_lab.py say "Hello!"     # hear any line in her voice
+python voice_lab.py listen           # talk to her through the mic, no eyes needed
+python voice_lab.py redteam          # run ~100 tricky prompts from tests/redteam_prompts.txt
+```
+
+Run `redteam` after changing her personality, the word lists or the model, and read every
+`(llm ...)` line in the report: those are her own words that got through. Add anything that goes
+wrong on the night to `tests/redteam_prompts.txt`.
 
 ## Troubleshooting
 
@@ -136,6 +205,10 @@ then press `f`.
   close it. With several webcams, try `--camera 1`.
 - **The eyes don't follow anyone:** press `v` to see what the camera sees. Make sure the room is lit
   and your upper body is in view.
+- **Dragon doesn't hear anyone:** check the default microphone in Windows sound settings, or
+  run `python voice_lab.py listen` to test it on its own. At a noisy door a USB or directional
+  mic helps a lot.
+- **Dragon hears herself:** turn the speaker down or move it away from the mic.
 - **Second screen goes black when using `--device gpu`:** some monitor/laptop setups don't like it.
   Run without `--device gpu`; the processor is fast enough.
 

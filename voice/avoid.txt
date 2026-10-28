@@ -1,0 +1,64 @@
+# Words Dragon never says, though kids are free to say them (only her replies
+# are checked). Same format as blocklist.txt.
+kill
+murder
+dead$
+death
+die$
+dies$
+dying
+blood
+bleed
+gore
+guts
+corpse
+demon
+devil
+satan
+nightmare
+terrif
+horror
+evil
+gun$
+guns$
+shoot
+knife
+knives
+stab
+bomb
+weapon
+war$
+pain$
+punch
+beat you
+eat you
+eat children
+eat kids
+bite
+cry$
+crying
+alone forever
+nobody loves
+stupid
+idiot
+dumb
+ugly
+fat$
+loser
+drunk
+beer
+wine
+drug
+smoke weed
+cigarette
+vape
+alcohol
+kiss
+boyfriend
+girlfriend
+date$
+marry
+love you
+god$
+jesus
+pray

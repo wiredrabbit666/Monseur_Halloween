@@ -1,0 +1,12 @@
+# Dragon's voice, on top of requirements.txt (or requirements-gpu.txt):
+#   pip install -r requirements-voice.txt
+#   python -m voice.download_models
+# llama-cpp-python comes as a prebuilt CPU wheel from its own index.
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+llama-cpp-python>=0.3.36
+faster-whisper>=1.2
+silero-vad>=6.2
+piper-tts>=1.8
+pedalboard>=0.9
+sounddevice>=0.5
+huggingface-hub

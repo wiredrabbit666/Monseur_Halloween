@@ -1,0 +1,65 @@
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MODELS_DIR = ROOT / "models"
+LOG_DIR = ROOT / "logs"
+
+
+@dataclass
+class VoiceConfig:
+    # models, relative to models/ (see voice/download_models.py)
+    llm_model: str = "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+    guard_model: str = "Llama-Guard-3-1B.Q4_K_M.gguf"
+    whisper_model: str = "faster-whisper-base.en"
+    voice: str = "en_GB-jenny_dioco-medium"
+
+    # audio devices: None = the system default (Windows sound settings), or an
+    # index / part of a name from `python voice_lab.py devices`
+    mic: str | int | None = None
+    speaker: str | int | None = None
+
+    # CPU threads for the LLMs; the eyes' person detector needs some too
+    threads: int = 8
+    context: int = 2048
+
+    # generation
+    max_tokens: int = 60
+    temperature: float = 0.8
+    history_turns: int = 2  # earlier exchanges with the same visitor sent to the LLM
+
+    # listening
+    listen_needs_person: bool = True  # only listen while the camera sees someone
+    listen_max_m: float = 3.0  # ... this close
+    vad_threshold: float = 0.5
+    end_silence_ms: int = 700  # pause that ends an utterance
+    max_utterance_s: float = 8.0
+    echo_tail_s: float = 0.5  # keep the mic closed this long after speaking
+    max_input_words: int = 40
+
+    # presence reactions (seconds)
+    leave_after_s: float = 3.0  # no one seen this long = they left
+    close_m: float = 1.2
+    rush_mps: float = 0.9  # approaching faster than this
+    idle_chatter_s: tuple = (60.0, 150.0)  # mutter to herself when alone
+    reaction_cooldown_s: float = 6.0
+
+    # voice: piper speed (<1 faster) and effect chain amounts
+    length_scale: float = 0.92
+    pitch_semitones: float = -2.5
+    chorus_mix: float = 0.25
+    reverb_wet: float = 0.12
+    low_boost_db: float = 4.0
+    volume: float = 1.0
+
+    log_transcripts: bool = True
+
+    def model_path(self, name):
+        path = MODELS_DIR / name
+        if path.exists():
+            return path
+        # piper voices keep their repo subfolders: models/en/en_GB/<name>/...
+        hits = sorted(MODELS_DIR.rglob(f"{name}.onnx"))
+        if hits:
+            return hits[0]
+        raise FileNotFoundError(f"{name} not found in {MODELS_DIR}; run: python -m voice.download_models")

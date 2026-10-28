@@ -1,0 +1,52 @@
+# Rude words. Checked on what Dragon hears (she says "language!") and on what
+# she is about to say (the line is dropped). One per line; an entry matches the
+# start of a word ("fuck" also catches "fucking"), add $ for whole word only.
+# Llama Guard catches hate speech and the rest; this list is the fast first pass.
+fuck
+fck$
+fuk
+shit
+bitch
+bastard
+asshole
+ass$
+arse$
+damn
+goddam
+hell$
+crap
+piss
+dick$
+dicks$
+cock$
+pussy
+cunt
+twat
+wank
+whore
+slut
+hoe$
+tits$
+titty
+boob
+penis
+vagina
+sex
+sexy
+porn
+nude
+naked
+horny
+butthole
+poop
+pee$
+fart
+douche
+jackass
+dumbass
+motherf
+retard
+stfu$
+wtf$
+omfg$
+shut up

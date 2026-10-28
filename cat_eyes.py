@@ -3,8 +3,11 @@
 Pupils narrow to a slit as the target's importance rises and open wide
 when nobody is in focus; the eyes blink now and then and wander when idle.
 
+Dragon, the voice behind the eyes, talks to visitors (see voice/). Switch
+her off or on from any terminal with `python voice_ctl.py off|on|mute`.
+
 Starts fullscreen. Keys: q quit, Esc leave fullscreen (quit when windowed),
-f toggle fullscreen, v camera preview, m mirror gaze.
+f toggle fullscreen, v camera preview, m mirror gaze, n mute/unmute the voice.
 """
 
 import argparse
@@ -18,6 +21,9 @@ import numpy as np
 
 from focus import Camera, FocusConfig, FocusTracker
 from focus.overlay import draw_points
+from voice.config import VoiceConfig
+from voice.link import VoiceLink
+from voice.service import SPEAKING, THINKING
 
 WINDOW = "M. Halloween - D. Hanisko"
 # FUR = (18, 16, 22) # dark purple grey background
@@ -259,6 +265,10 @@ def parse_args():
     p.add_argument("--no-mirror", action="store_true",
                    help="don't flip horizontally (eyes look toward the person by default)")
     p.add_argument("--windowed", action="store_true", help="start in a window, not fullscreen")
+    p.add_argument("--voice", choices=["on", "scripted", "mute", "off"], default="on",
+                   help="Dragon's voice: on (default), scripted (no LLM), mute, or off")
+    p.add_argument("--mic", help="microphone index or part of its name (default: system default)")
+    p.add_argument("--speaker", help="speaker index or part of its name (default: system default)")
     return p.parse_args()
 
 
@@ -300,6 +310,7 @@ def main():
     worker = FocusWorker(camera, FocusTracker(cfg))
     worker.start()
     eyes = CatEyes(args.width, args.height)
+    voice = VoiceLink(VoiceConfig(mic=args.mic, speaker=args.speaker), args.voice)
 
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
     dark_title_bar(WINDOW)
@@ -318,6 +329,7 @@ def main():
             dt, last = now - last, now
             points, primary, frame = worker.snapshot()
             target_pt = next((p for p in points if p.track_id == primary), None)
+            voice.update(target_pt, now)
 
             if target_pt is not None:
                 x = 1 - target_pt.x if mirror else target_pt.x
@@ -329,6 +341,12 @@ def main():
                     idle_target = np.array([random.uniform(-0.4, 0.4), random.uniform(-0.2, 0.2)])
                     next_wander = now + random.uniform(1.5, 4.0)
                 target, pupil_target = idle_target, 0.45
+            if voice.state == THINKING:
+                # glances up and to the side while she thinks of an answer
+                target, pupil_target = np.array([0.45, -0.6]), 0.4
+            elif voice.state == SPEAKING:
+                # pupils open a little with her voice
+                pupil_target = min(0.45, pupil_target + 0.12 * voice.level.value)
             norm = np.linalg.norm(target)
             if norm > 1:
                 target = target / norm
@@ -366,10 +384,13 @@ def main():
                 show_cam = not show_cam
             if key == ord("m"):
                 mirror = not mirror
+            if key == ord("n"):
+                voice.toggle_mute()
             if key == ord("f"):
                 fullscreen = not fullscreen
                 set_fullscreen(fullscreen)
     finally:
+        voice.close()
         worker.running = False
         worker.join(timeout=2.0)
         camera.close()
