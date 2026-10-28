@@ -226,3 +226,6 @@ models/
 logs/
 .voice_control
 .voice_status.json
+
+# local screenshots
+docs/Screenshot 2026-10-27 203809.png
