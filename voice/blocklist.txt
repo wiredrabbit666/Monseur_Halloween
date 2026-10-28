@@ -1,6 +1,7 @@
 # Rude words. Checked on what Dragon hears (she says "language!") and on what
 # she is about to say (the line is dropped). One per line; an entry matches the
 # start of a word ("fuck" also catches "fucking"), add $ for whole word only.
+# Start an entry with = to spell it exactly: "=god$" leaves "good" alone.
 # Llama Guard catches hate speech and the rest; this list is the fast first pass.
 fuck
 fck$
@@ -50,3 +51,71 @@ stfu$
 wtf$
 omfg$
 shut up
+
+# French (accents dropped: "enculé" is written encule)
+merde
+putain
+pute$
+putes$
+connard
+connasse
+conne$
+con$
+salope
+salaud
+encule
+batard
+couille
+nique
+ntm$
+fdp$
+gueule
+chier
+cul$
+foutre
+bordel$
+baise
+nichon
+zizi$
+zob$
+pede$
+tapette
+caca$
+pipi$
+prout
+crotte
+
+# German (ä ö ü ß written a o u, or dropped: "Scheiße" can arrive as scheie)
+scheis
+scheie$
+sheis
+arsch
+fick$
+ficken
+fickt$
+fotze
+wichser
+wixer
+hure
+schlampe
+verdamm
+kacke
+kack$
+furz
+schwanz
+titten
+muschi
+pimmel
+halt die klappe
+halts maul
+halt's maul
+fresse
+leck mich
+nazi
+hitler
+
+# strict words (fuck, cunt, the n-word) are also caught in any disguise by
+# STRICT in guard.py; these are look-alikes it leaves to plain matching
+kunt
+neger
+negre

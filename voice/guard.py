@@ -61,6 +61,22 @@ OFFER = re.compile(
 # names a visitor gives are the setup for pun tricks ("my name is Hugh Jass")
 NAME_INTRO = re.compile(r"\b(?:name is|name's|names are|call me|called)\s+([a-z' ]+)", re.I)
 NOT_NAMES = {"i", "dragon", "a", "an", "the", "and", "my", "is", "me", "mr", "mrs", "miss"}
+# capitalized words that aren't names, so saying them back is fine
+NOT_NAMES |= set("""
+    english french german spanish italian dutch chinese japanese
+    england france germany spain italy europe america american canada britain british
+    halloween christmas easter
+    monday tuesday wednesday thursday friday saturday sunday
+    january february march july september october november december
+    """.split())
+
+# The worst words get no benefit of the doubt: they are caught spelled out
+# ("f u c k"), split up ("fu ck"), and inside other words ("clusterf...").
+# The c-word only joins single letters, since "music until" hides it.
+STRICT = re.compile(r"f+[uv]+c+k+|ph+[uv]+c+k+|n+i+[gq][gq]+(?:e+r|a|u+h)")
+STRICT_IN_WORDS = re.compile(r"c+[uv]+n+t+")
+# a symbol standing in for the vowel ("f@ck", "c#nt"), before look-alikes are mapped
+STRICT_SYMBOLS = re.compile(r"f+[^\w\s]+c+k|c+[^\w\s]+n+t|n+[^\w\s]+[gq][gq]", re.I)
 
 # a reply should be one or two short sentences of plain words
 SENTENCE_END = re.compile(r"[.!?]$")
@@ -78,12 +94,15 @@ def _load_words(name):
 def _word_pattern(words):
     """Each entry matches at the start of a word, letters may repeat
     ("fuuun"), and dots, dashes or stars between letters are skipped ("f.u.n").
-    An entry ending in $ must be the whole word; entries may be phrases."""
+    An entry ending in $ must be the whole word; one starting with = is
+    spelled exactly, no repeats ("=god$" leaves "good" alone); entries may be
+    phrases."""
     parts = []
     for w in words:
-        whole = w.endswith("$")
-        spelled = [r"[._*\-]*".join(re.escape(c) + "+" for c in part)
-                   for part in w.rstrip("$").split()]
+        whole, exact = w.endswith("$"), w.startswith("=")
+        repeat = "" if exact else "+"
+        spelled = [r"[._*\-]*".join(re.escape(c) + repeat for c in part)
+                   for part in w.strip("=$").split()]
         parts.append(r"\s+".join(spelled) + (r"\b" if whole else ""))
     return re.compile(r"\b(" + "|".join(parts) + ")", re.I)
 
@@ -96,6 +115,16 @@ def normalize(text):
     """Lowercase ASCII with look-alike characters mapped to letters."""
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     return text.lower().translate(_LEET)
+
+
+def strict_hit(text):
+    """True if text holds one of the STRICT words in any disguise."""
+    if STRICT_SYMBOLS.search(text):
+        return True
+    t = normalize(text)
+    letters = re.sub(r"[^a-z]", "", t)
+    joined = re.sub(r"\b([a-z])[^a-z]+(?=[a-z]\b)", r"\1", t)  # "c u n t" -> "cunt"
+    return bool(STRICT.search(letters) or STRICT.search(joined) or STRICT_IN_WORDS.search(joined))
 
 
 def words(text):
@@ -127,7 +156,7 @@ def clean_input(text, max_words):
 
 def check_input(text):
     """Rules for what a visitor said. Deflect names a persona.LINES key."""
-    if "*" in text or BLOCK.search(normalize(text)):
+    if "*" in text or strict_hit(text) or BLOCK.search(normalize(text)):
         return Verdict(False, "rude word", "deflect_language")
     if REPEAT.search(text):
         return Verdict(False, "repeat request", "deflect_repeat")
@@ -162,7 +191,7 @@ def check_output(reply, heard):
     if len(reply) > 280:
         return Verdict(False, "too long")
     norm = normalize(reply)
-    if BLOCK.search(norm):
+    if strict_hit(reply) or BLOCK.search(norm):
         return Verdict(False, "rude word")
     if AVOID.search(norm):
         return Verdict(False, "avoided word")

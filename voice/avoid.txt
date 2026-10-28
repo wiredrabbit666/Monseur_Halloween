@@ -59,6 +59,29 @@ girlfriend
 date$
 marry
 love you
-god$
+=god$
 jesus
 pray
+
+# French
+tuer$
+mort$
+morte$
+debile
+cretin
+moche$
+je te deteste
+
+# German
+toten$
+umbringen
+blut$
+hasse dich
+dumm
+hasslich
+doof$
+blod$
+depp$
+trottel
+vollidiot
+penner
