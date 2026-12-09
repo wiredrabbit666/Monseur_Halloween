@@ -142,7 +142,7 @@ out from the pupils as she speaks (tune it with `THINK_DIM`, `SPEAK_GLOW` and `R
 `cat_eyes.py`).
 
 It all runs on your computer: a microphone, speech recognition (Whisper), a small language model
-(Llama 3.2 3B) for her answers, and a synthetic voice (Piper) with dragon effects. Nothing goes to
+(Llama 3.2 3B) for her answers, and a synthetic voice with light dragon effects. Nothing goes to
 the internet once the models are downloaded. It needs about 4 GB more memory and 3.5 GB of disk.
 
 ```
@@ -150,6 +150,14 @@ pip install -r requirements-voice.txt
 python -m voice.download_models
 python cat_eyes.py
 ```
+
+**Her expressive voice** (Chatterbox) runs on an NVIDIA GPU, in its own Python, and copies both
+the sound and the *acting* of a short recording: record 10-15 s of someone playing Dragon, as over
+the top as you like, and follow the steps in `requirements-tts.txt` (another 3 GB or so).
+`voice/make_ref.py` raises the pitch and formants if the reader's voice is lower than hers. Without
+it, or if the GPU isn't available, she falls back to Kokoro on the CPU, which sounds natural but
+reads everything in the same mood. Scripted lines are rendered once in the background and kept in
+`models/tts_cache/`; live answers start playing as soon as their first sentence is ready.
 
 She uses the microphone and speakers set as default in Windows sound settings. To pick others, see
 `python voice_lab.py devices` and pass `--mic` / `--speaker`. She only listens while the camera
@@ -191,7 +199,8 @@ and said are kept in `logs/` (only on this computer) so you can check how the ni
 ```
 python voice_lab.py chat             # type as a visitor, see her answer and which checks ran
 python voice_lab.py chat --speak     # ...and hear it
-python voice_lab.py say "Hello!"     # hear any line in her voice
+python voice_lab.py say "Hello!"     # hear any line in her voice (--dry: no effects)
+python voice_lab.py voices           # audition voices to pick one (--voice NAME)
 python voice_lab.py listen           # talk to her through the mic, no eyes needed
 python voice_lab.py redteam          # run ~100 tricky prompts from tests/redteam_prompts.txt
 ```

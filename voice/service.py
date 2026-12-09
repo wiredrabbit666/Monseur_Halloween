@@ -14,6 +14,7 @@ import traceback
 from . import control
 from .config import LOG_DIR
 from .dragon import Dragon
+from .persona import all_lines
 
 IDLE, LISTENING, THINKING, SPEAKING = range(4)
 STATE_NAMES = ("idle", "listening", "thinking", "speaking")
@@ -100,6 +101,7 @@ class Voice:
         log.info("loading voice models...")
         t = time.monotonic()
         self.mouth = Mouth(cfg, level)
+        self.mouth.prerender(all_lines())
         brain = None
         try:
             from .brain import Brain

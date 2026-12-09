@@ -6,6 +6,7 @@
 llama-cpp-python>=0.3.36
 faster-whisper>=1.2
 silero-vad>=6.2
+kokoro-onnx>=0.4.7
 piper-tts>=1.8
 pedalboard>=0.9
 sounddevice>=0.5

@@ -1,25 +1,122 @@
-"""Dragon's voice: Piper text-to-speech, a pedalboard effect chain, and
-playback that can be cut off at any moment."""
+"""Dragon's voice: text-to-speech (Chatterbox on the GPU, or Kokoro / Piper
+on the CPU), a pedalboard effect chain, and playback that can be cut off at
+any moment."""
 
+import hashlib
+import json
+import logging
+import os
+import re
+import subprocess
 import threading
 
 import numpy as np
 import sounddevice as sd
 from pedalboard import Chorus, Limiter, LowShelfFilter, Pedalboard, PitchShift, Reverb
-from piper import PiperVoice, SynthesisConfig
 
 from .audio import find_device, resample
+from .config import MODELS_DIR, ROOT
+
+log = logging.getLogger("dragon")
+CACHE_DIR = MODELS_DIR / "tts_cache"
+
+
+class ChatterboxTTS:
+    """Chatterbox: an LLM-style speech model that copies the delivery of a
+    reference recording, not just its sound, so she can be excited or sulky.
+    Too slow for the CPU, so it runs on the GPU in its own Python
+    (voice/tts_server.py), and this talks to it over a pipe."""
+
+    def __init__(self, cfg):
+        python = ROOT / ".venv-tts" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        ref = MODELS_DIR / cfg.voice_ref
+        if not python.exists() or not ref.exists():
+            raise FileNotFoundError(f"needs {python} and {ref}; see requirements-tts.txt")
+        opts = {"model": cfg.chatterbox_model, "device": cfg.tts_device, "ref": str(ref),
+                "exaggeration": cfg.exaggeration, "cfg_weight": cfg.cfg_weight}
+        self.key = f"chatterbox-{json.dumps(opts, sort_keys=True)}-{ref.stat().st_mtime_ns}"
+        # stderr is shared, so its progress output shows up in the console
+        self.proc = subprocess.Popen([str(python), "-m", "voice.tts_server", json.dumps(opts)],
+                                     cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        hello = self.proc.stdout.readline()
+        if not hello:
+            raise RuntimeError("the Chatterbox helper exited while loading; see the messages above")
+        hello = json.loads(hello)
+        self.rate = hello["rate"]
+        log.info("chatterbox (%s) ready on %s", cfg.chatterbox_model, hello["device"])
+
+    def __call__(self, text):
+        self.proc.stdin.write((json.dumps({"text": text}) + "\n").encode())
+        self.proc.stdin.flush()
+        head = json.loads(self.proc.stdout.readline())
+        if "error" in head:
+            raise RuntimeError(f"chatterbox: {head['error']}")
+        return np.frombuffer(self.proc.stdout.read(head["n"] * 4), "<f4")
+
+
+class KokoroTTS:
+    """Kokoro-82M: natural sounding and quick on the CPU, but reads everything
+    in the same even mood."""
+
+    rate = 24000
+
+    def __init__(self, cfg):
+        from kokoro_onnx import Kokoro
+        self.kokoro = Kokoro(str(MODELS_DIR / "kokoro" / "kokoro-v1.0.onnx"),
+                             str(MODELS_DIR / "kokoro" / "voices-v1.0.bin"))
+        self.voice, self.speed = cfg.voice, cfg.speed
+        self.lang = "en-gb" if cfg.voice.startswith("b") else "en-us"
+        self.key = f"kokoro-{self.voice}-{self.speed}"
+
+    def __call__(self, text):
+        audio, _ = self.kokoro.create(text, voice=self.voice, speed=self.speed, lang=self.lang)
+        return audio
+
+
+class PiperTTS:
+    def __init__(self, cfg):
+        from piper import PiperVoice, SynthesisConfig
+        self.voice = PiperVoice.load(cfg.model_path(cfg.voice))
+        self.syn = SynthesisConfig(length_scale=1 / cfg.speed)
+        self.rate = self.voice.config.sample_rate
+        self.key = f"piper-{cfg.voice}-{cfg.speed}"
+
+    def __call__(self, text):
+        return np.concatenate([c.audio_float_array for c in self.voice.synthesize(text, self.syn)])
+
+
+def load_tts(cfg):
+    if cfg.tts == "chatterbox":
+        try:
+            return ChatterboxTTS(cfg)
+        except Exception as e:  # e.g. no GPU tonight: a plainer voice beats none
+            log.error("Chatterbox unavailable, using Kokoro: %s", e)
+            return KokoroTTS(cfg)
+    return KokoroTTS(cfg) if cfg.tts == "kokoro" else PiperTTS(cfg)
+
+
+def chunks(text, min_chars=40):
+    """Splits a line into sentence groups, so she can start speaking the first
+    while the rest renders. Tiny sentences ("Roar.") stay with their
+    neighbours; on their own they come out garbled and lose the mood."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if out and len(out[-1]) < min_chars:
+            out[-1] += " " + sentence
+        else:
+            out.append(sentence)
+    return [c for c in out if c]
 
 
 class Mouth:
     def __init__(self, cfg, level=None):
         """level: optional shared float (multiprocessing.Value) that follows
         the loudness of what's playing, for the eyes."""
-        self.voice = PiperVoice.load(cfg.model_path(cfg.voice))
-        self.syn = SynthesisConfig(length_scale=cfg.length_scale, volume=cfg.volume)
-        self.rate = self.voice.config.sample_rate
-        self.fx = Pedalboard([
-            PitchShift(semitones=cfg.pitch_semitones),
+        self.tts = load_tts(cfg)
+        self.rate = self.tts.rate
+        self.volume = cfg.volume
+        fx = [PitchShift(semitones=cfg.pitch_semitones)] if cfg.pitch_semitones else []
+        self.fx = Pedalboard(fx + [
             LowShelfFilter(cutoff_frequency_hz=250, gain_db=cfg.low_boost_db),
             Chorus(rate_hz=0.6, depth=0.2, centre_delay_ms=7.0, feedback=0.0, mix=cfg.chorus_mix),
             Reverb(room_size=0.3, wet_level=cfg.reverb_wet, dry_level=1.0),
@@ -29,34 +126,77 @@ class Mouth:
         self.out_rate = int(sd.query_devices(self.device, "output")["default_samplerate"])
         self.level = level
         self._cache = {}
+        self._render_lock = threading.Lock()  # one line at a time through the TTS and effects
         self._lock = threading.Lock()
         self._stream = None
         self._audio, self._pos = None, 0
+        self._line = 0  # bumped by every say/stop, so a stale render can't append
+        self._more = False  # later chunks of this line are still rendering
         self.done = threading.Event()
         self.done.set()
 
+    def _synthesize(self, text):
+        """Raw TTS audio, kept on disk: Chatterbox takes a second or more per
+        sentence, and the scripted lines never change."""
+        name = hashlib.sha1(f"{self.tts.key}\n{text}".encode()).hexdigest()
+        path = CACHE_DIR / f"{name}.npy"
+        if path.exists():
+            return np.load(path)
+        audio = np.asarray(self.tts(text), np.float32)
+        CACHE_DIR.mkdir(exist_ok=True)
+        np.save(path, audio)
+        return audio
+
     def render(self, text):
         """Text -> float32 mono audio at the output device's rate (cached)."""
-        if text not in self._cache:
-            audio = np.concatenate([c.audio_float_array for c in self.voice.synthesize(text, self.syn)])
-            audio = np.concatenate([audio, np.zeros(int(self.rate * 0.4), np.float32)])  # reverb tail
-            audio = self.fx(audio[None, :].astype(np.float32), self.rate)[0]
-            if len(self._cache) > 200:
-                self._cache.clear()
-            self._cache[text] = resample(audio, self.rate, self.out_rate)
-        return self._cache[text]
+        with self._render_lock:
+            if text not in self._cache:
+                audio = self._synthesize(text) * self.volume
+                audio = np.concatenate([audio, np.zeros(int(self.rate * 0.4), np.float32)])  # reverb tail
+                audio = self.fx(audio[None, :].astype(np.float32), self.rate)[0]
+                if len(self._cache) > 300:
+                    self._cache.clear()
+                self._cache[text] = resample(audio, self.rate, self.out_rate)
+            return self._cache[text]
+
+    def prerender(self, lines):
+        """Renders the scripted lines in the background, so they play at once."""
+        def work():
+            for line in lines:
+                for chunk in chunks(line):
+                    self.render(chunk)
+            log.info("scripted lines ready")
+        threading.Thread(target=work, daemon=True).start()
 
     def say(self, text):
-        """Start speaking and return at once; done is set when finished."""
-        audio = self.render(text)
+        """Start speaking once the first sentence is ready and return; done is
+        set when finished."""
+        parts = chunks(text)
+        if not parts:
+            return
+        first = self.render(parts[0])
         self.stop()
         with self._lock:
-            self._audio, self._pos = audio, 0
+            self._line += 1
+            self._audio, self._pos, self._more = first, 0, len(parts) > 1
             self.done.clear()
             self._stream = sd.OutputStream(samplerate=self.out_rate, channels=1, dtype="float32",
                                            device=self.device, callback=self._callback,
                                            finished_callback=self._finished)
             self._stream.start()
+        if self._more:
+            threading.Thread(target=self._render_rest, args=(parts[1:], self._line), daemon=True).start()
+
+    def _render_rest(self, parts, line):
+        for part in parts:
+            audio = self.render(part)
+            with self._lock:
+                if line != self._line:
+                    return
+                self._audio = np.concatenate([self._audio, audio])
+        with self._lock:
+            if line == self._line:
+                self._more = False
 
     @property
     def speaking(self):
@@ -64,6 +204,7 @@ class Mouth:
 
     def stop(self):
         with self._lock:
+            self._line += 1
             stream, self._stream = self._stream, None
         if stream is not None:
             stream.abort()
@@ -71,17 +212,19 @@ class Mouth:
         self._finished()
 
     def _callback(self, out, frames, _time, _status):
-        chunk = self._audio[self._pos:self._pos + frames]
-        self._pos += frames
+        more = self._more  # read before the audio: once it's False, the audio is complete
+        start = self._pos
+        chunk = self._audio[start:start + frames]
+        self._pos = start + len(chunk)
         out[:len(chunk), 0] = chunk
-        out[len(chunk):, 0] = 0
+        out[len(chunk):, 0] = 0  # the next sentence is late: a short pause, not the end
         if self.level is not None:
             rms = float(np.sqrt(np.mean(chunk * chunk))) if len(chunk) else 0.0
             # her words sit around -8 dB and the gaps between them around
             # -22 dB; spread that over 0..1 so the eyes can show each word
             db = 20 * np.log10(rms + 1e-6)
             self.level.value = min(1.0, max(0.0, (db + 28) / 22)) ** 1.5
-        if len(chunk) < frames:
+        if len(chunk) < frames and not more:
             raise sd.CallbackStop
 
     def _finished(self):

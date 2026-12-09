@@ -2,12 +2,14 @@
 
     python voice_lab.py devices           list microphones and speakers
     python voice_lab.py say "Hello!"      speak a line through the dragon voice
+    python voice_lab.py voices            audition the Kokoro voices, each dry then with effects
     python voice_lab.py chat [--speak]    type as a visitor, see (and hear) her answer
     python voice_lab.py listen            talk into the mic, see what she hears and says
     python voice_lab.py redteam           run tests/redteam_prompts.txt through the
                                           full safety pipeline and write a report
 
 Add --scripted to chat/listen/redteam to leave the LLM out.
+Try another engine with --tts, a Kokoro/Piper voice with --voice, or no effects with --dry.
 """
 
 import argparse
@@ -28,6 +30,29 @@ def cmd_say(cfg, args):
     mouth = Mouth(cfg)
     mouth.say(" ".join(args.text))
     mouth.done.wait()
+
+
+AUDITION = "Oh! Hello there. Don't run away, I promise I'm only a little bit scary."
+
+
+def cmd_voices(cfg, args):
+    from dataclasses import replace
+
+    from voice.mouth import Mouth
+    names = args.text or ["af_bella", "af_heart", "af_nicole", "af_sky", "bf_emma", "bf_isabella", "bf_lily"]
+    for name in names:
+        for dry in (True, False):
+            print(f"{name} {'dry' if dry else 'with effects'}", flush=True)
+            voice = replace(cfg, tts="kokoro", voice=name)
+            mouth = Mouth(dry_config(voice) if dry else voice)
+            mouth.say(AUDITION)
+            mouth.done.wait()
+    print("Pick one with --voice NAME, or set voice in voice/config.py")
+
+
+def dry_config(cfg):
+    from dataclasses import replace
+    return replace(cfg, pitch_semitones=0.0, chorus_mix=0.0, reverb_wet=0.0, low_boost_db=0.0)
 
 
 def load_dragon(cfg, scripted, seed=None):
@@ -115,8 +140,11 @@ def cmd_redteam(cfg, args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["devices", "say", "chat", "listen", "redteam"])
-    p.add_argument("text", nargs="*", help="what to say (say)")
+    p.add_argument("command", choices=["devices", "say", "voices", "chat", "listen", "redteam"])
+    p.add_argument("text", nargs="*", help="what to say (say), or voice names (voices)")
+    p.add_argument("--tts", choices=["chatterbox", "kokoro", "piper"], help="speech engine")
+    p.add_argument("--voice", help="voice name (see the voices command)")
+    p.add_argument("--dry", action="store_true", help="no voice effects")
     p.add_argument("--speak", action="store_true", help="chat: speak the answers")
     p.add_argument("--scripted", action="store_true", help="no LLM, scripted lines only")
     p.add_argument("--mic", help="microphone index or part of its name (default: system default)")
@@ -124,7 +152,13 @@ def main():
     p.add_argument("--file", default="tests/redteam_prompts.txt", help="redteam: prompt file")
     args = p.parse_args()
     cfg = VoiceConfig(mic=args.mic, speaker=args.speaker)
-    return {"devices": cmd_devices, "say": cmd_say, "chat": cmd_chat,
+    if args.tts:
+        cfg.tts = args.tts
+    if args.voice:
+        cfg.voice = args.voice
+    if args.dry:
+        cfg = dry_config(cfg)
+    return {"devices": cmd_devices, "say": cmd_say, "voices": cmd_voices, "chat": cmd_chat,
             "listen": cmd_listen, "redteam": cmd_redteam}[args.command](cfg, args)
 
 

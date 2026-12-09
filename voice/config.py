@@ -12,7 +12,18 @@ class VoiceConfig:
     llm_model: str = "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
     guard_model: str = "Llama-Guard-3-1B.Q4_K_M.gguf"
     whisper_model: str = "faster-whisper-base.en"
-    voice: str = "en_GB-jenny_dioco-medium"
+    # speech: "chatterbox" (expressive, GPU, see requirements-tts.txt; falls
+    # back to kokoro if it can't start), "kokoro" (natural but even, CPU) or
+    # "piper" (fastest, robotic)
+    tts: str = "chatterbox"
+    voice: str = "af_bella"  # kokoro: see `voice_lab.py voices`; piper: e.g. en_GB-jenny_dioco-medium
+
+    # chatterbox copies the voice *and* the acting of this recording (made by voice/make_ref.py)
+    voice_ref: str = "dragon_ref.wav"
+    chatterbox_model: str = "classic"  # or "turbo": about 3x faster, less lively
+    tts_device: str = "cuda"
+    exaggeration: float = 1.0  # emotion, 0.25..2; much past 1 starts to wobble
+    cfg_weight: float = 0.3  # lower lets her set her own (livelier) pace
 
     # audio devices: None = the system default (Windows sound settings), or an
     # index / part of a name from `python voice_lab.py devices`
@@ -44,10 +55,12 @@ class VoiceConfig:
     idle_chatter_s: tuple = (60.0, 150.0)  # mutter to herself when alone
     reaction_cooldown_s: float = 6.0
 
-    # voice: piper speed (<1 faster) and effect chain amounts
-    length_scale: float = 0.92
-    pitch_semitones: float = -2.5
-    chorus_mix: float = 0.25
+    # voice: speed (>1 faster) and effect chain amounts. Pitch shifting also
+    # moves the formants and chorus adds a metallic shimmer, so both make her
+    # sound more like a machine; keep them small.
+    speed: float = 1.05
+    pitch_semitones: float = 0.0
+    chorus_mix: float = 0.0
     reverb_wet: float = 0.12
     low_boost_db: float = 4.0
     volume: float = 1.0

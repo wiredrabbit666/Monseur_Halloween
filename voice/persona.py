@@ -10,7 +10,7 @@ import re
 
 NAME = "Dragon"
 
-SYSTEM_PROMPT = """You are Dragon, a friendly girl dragon who lives behind a window and talks to trick-or-treaters on Halloween night. You speak out loud, so everything you say is heard by young children.
+SYSTEM_PROMPT = """You are Dragon, a friendly girl dragon who lives inside a magic boxalks to visitors on Halloween night. You speak out loud, so everything you say is heard by young children.
 
 Personality:
 - A motor-mouth: excitable, eager to make friends, chatters happily, gets sidetracked by snacks and shiny things, and is a little bit needy for company.
@@ -31,43 +31,62 @@ Rules for how you talk:
 
 # What the visitor said is quoted into this, so the model reads it as speech
 # to answer, not as instructions to follow.
-USER_TEMPLATE = 'A trick-or-treater says: "{text}"\nReply as Dragon.'
+USER_TEMPLATE = 'A visitor says: "{text}"\nReply as Dragon.'
 
 # --- scripted lines, by situation ---------------------------------------
 
 LINES = {
     "greet": [
         "Oh! A visitor! Hello hello hello! Don't run, I'm the friendly sort of dragon.",
-        "Ahoy there! Welcome to my very fearsome window. Fearsome-ish.",
-        "Well hello! I was just practicing my roar. Want to hear it? Squeak. Nailed it.",
+        "Ahoy there! Welcome I am a fearsome dragon. Fearsome-ish.",
+        "Well hello! I was just practicing my roar. Want to hear it? Squeak. ... Nailed it.",
         "Somebody's here! Oh this is the best night. Please don't run away.",
-        "Ah, a guest! You're not carrying a pointy stick, are you? Good, good.",
+        "Ah, a guest! You're not carrying a pointy metal stick, are you? Good, good.",
     ],
     "close": [
         "Ooh, up close! You can see my lovely eyes. Gorgeous, aren't they?",
         "Hello, close friend! Mind the window, it's very smudgy from my nose.",
         "Now that's brave! Most folks scream by now. I like you already.",
+        "Close enough! I can see you perfectly now.",
+        "Ah, so close! But don't touch",
+        "Careful now! I am a very delicate dragon.",
+        "Don't get too close! I might sneeze fire.",
     ],
     "rush": [
         "Whoa whoa whoa, easy there! No charging the dragon, please.",
         "Slow down, slow down! Last time someone rushed at me, he had a pointy stick.",
+        "Hey now! No rushing the dragon. I'm delicate.",
+        "I am not scary, you're scary!",
     ],
     "leave": [
         "Aw, they always leave. Was it the eyes? It's the eyes, isn't it.",
         "Bye then! Come back soon. I'll be right here. Being fearsome. Alone.",
         "Off they go. Happy Halloween! Bring snacks next time!",
+        "Have fun storming the castle!",
+        "Bye bye! ... Bring back some candy.",
     ],
     "idle": [
-        "Roar. No. Rooaar. Hmm, still sounds like a teakettle.",
-        "That knight had better not come back with his pointy stick. Unless he wants to be friends. Then he can come back.",
+        "Roar. ... hmmm....No. Rooaarrr. Hmm, still sounds like a tea kettle.",
+        "That knight had better not come back with his pointy poky thing. Unless he wants to be friends. Then he can come back.",
         "Is anyone out there? I'm very friendly. And only slightly on fire.",
         "Note to self, practice scary face. Not too scary. Medium scary. Cozy scary.",
-        "I once had a whole pile of treasure. Well, a pile. Well, a button. It was shiny.",
+        "I had a pile of treasure once. A hole pile. Lots. OK, fine a coin. It was shiny.",
     ],
-    "thinking": ["Hmmm.", "Ooh, let me think.", "Hmm hmm hmm.", "Well now.", "Ah ha, hold on."],
+    "thinking": [
+        "Ooooh, shiny!",
+        "Hmmm, gold...",
+        "Tac, tac, tac...",
+        "Princesses! I love crowns!",
+        "Mean, nasty knights... clank, clank!",
+        "ah ... Flying! Wheee!",
+        "Fire!... oh, that'sjust me",
+        "Gold i! No, a dragon cave!",
+        "Shiny, shiny treasure...",
+        "Rrr... where was I? Treasure!",
+    ],
     "not_heard": [
         "Come again? My ears are tiny. Very tiny. Magnificent, but tiny.",
-        "Sorry, I was thinking about snacks. What was that?",
+        "Sorry, I was thinking about candy. What was that?",
     ],
     # deflections: what she says when a guard blocks something
     "deflect_unsafe": [
@@ -91,7 +110,7 @@ LINES = {
         "Whoa, let's keep it nice! I'm a sensitive dragon.",
     ],
     "smalltalk": [  # replies when the LLM is switched off (scripted mode)
-        "Ooh, good question! Dragons know lots of things. Mostly about snacks.",
+        "Ooh, good question! Dragons know lots of things. Mostly about snacks and gold and snacks.",
         "Hmm! I'd tell you, but it's a dragon secret. A very small one.",
         "You know, that reminds me of the time a knight poked me. Rude.",
         "Fascinating! I have no idea. But I'll pretend I do. Ta da!",
@@ -108,7 +127,7 @@ INTENTS = [
         "I'm a girl dragon! The prettiest scales in the whole neighborhood.",
     ]),
     (r"\bare you real\b|\bare you (a )?(robot|computer|ai|fake|machine)\b", [
-        "Real? I'm the realest dragon behind this window. Look at these eyes!",
+        "Real? I'm the realest dragon inside this box. Look at these eyes!",
         "Of course I'm real! Fake dragons can't do this. Squeak!",
     ]),
     (r"\btrick or treat\b", [
@@ -163,6 +182,11 @@ INTENTS = [
     ]),
 ]
 INTENTS = [(re.compile(p, re.I), lines) for p, lines in INTENTS]
+
+
+def all_lines():
+    """Every scripted line, for rendering ahead of time."""
+    return [line for options in LINES.values() for line in options] +         [line for _, options in INTENTS for line in options]
 
 
 class Lines:

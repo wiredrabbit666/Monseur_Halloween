@@ -1,9 +1,11 @@
-"""Download the voice models into models/ (about 3.5 GB). Run once:
+"""Download the voice models into models/ (about 3.9 GB). Run once:
 
     python -m voice.download_models
 
 After this the voice needs no internet connection.
 """
+
+import urllib.request
 
 from huggingface_hub import hf_hub_download, snapshot_download
 
@@ -20,6 +22,10 @@ MODELS = [
     ("rhasspy/piper-voices", "en/en_US/amy/medium/en_US-amy-medium.onnx.json", None),
 ]
 
+# Kokoro's ONNX build is published as GitHub release files
+KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+KOKORO_FILES = ["kokoro-v1.0.onnx", "voices-v1.0.bin"]
+
 
 def main():
     MODELS_DIR.mkdir(exist_ok=True)
@@ -30,6 +36,12 @@ def main():
         else:
             # voices keep their repo subfolders; VoiceConfig finds them by name
             hf_hub_download(repo, filename, local_dir=MODELS_DIR)
+    (MODELS_DIR / "kokoro").mkdir(exist_ok=True)
+    for name in KOKORO_FILES:
+        path = MODELS_DIR / "kokoro" / name
+        if not path.exists():
+            print(f"kokoro {name}")
+            urllib.request.urlretrieve(KOKORO + name, path)
     print(f"done, models are in {MODELS_DIR}")
 
 

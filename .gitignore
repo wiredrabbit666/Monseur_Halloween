@@ -223,6 +223,7 @@ __marimo__/
 
 # Dragon voice: downloaded models, transcripts, runtime switch
 models/
+.venv-tts/
 logs/
 .voice_control
 .voice_status.json
