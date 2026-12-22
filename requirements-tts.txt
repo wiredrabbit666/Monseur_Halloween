@@ -1,0 +1,13 @@
+# Dragon's expressive voice (Chatterbox), in its own Python next to .venv
+# because Chatterbox pins its own torch and transformers. Needs an NVIDIA GPU
+# (CUDA 13 build of torch; RTX 50xx cards need at least CUDA 12.8):
+#   uv venv -p 3.14 .venv-tts
+#   uv pip install --python .venv-tts\Scripts\python.exe -r requirements-tts.txt
+#   uv pip install --python .venv-tts\Scripts\python.exe --reinstall-package torch --reinstall-package torchaudio --index-url https://download.pytorch.org/whl/cu130 torch torchaudio
+#   .venv-tts\Scripts\python -m voice.make_ref path\to\your\recording.wav
+# The models (about 3 GB) download on first use. Without this, Dragon falls
+# back to Kokoro.
+chatterbox-tts>=0.1.7
+pyworld
+setuptools<81  # pyworld still imports pkg_resources
+soundfile
