@@ -155,8 +155,8 @@ python cat_eyes.py
 the sound and the *acting* of a short recording: record 10-15 s of someone playing Dragon, as over
 the top as you like, and follow the steps in `requirements-tts.txt` (another 3 GB or so).
 `voice/make_ref.py` raises the pitch and formants if the reader's voice is lower than hers. Without
-it, or if the GPU isn't available, she falls back to Kokoro on the CPU, which sounds natural but
-reads everything in the same mood. Scripted lines are rendered once in the background and kept in
+it, if the GPU isn't available, or if the helper hangs or crashes during the night, she falls
+back to Kokoro on the CPU, which sounds natural but reads everything in the same mood. Scripted lines are rendered once in the background and kept in
 `models/tts_cache/`; live answers start playing as soon as their first sentence is ready.
 
 She uses the microphone and speakers set as default in Windows sound settings. To pick others, see
@@ -176,7 +176,9 @@ python voice_ctl.py status     # what she last heard and said
 ### Keeping her kid-safe
 
 Kids will try to make her say rude things. She can only ever *talk*: the language model has no
-tools, no internet and no access to anything. On top of that, every line passes these checks:
+tools, no internet and no access to anything. On top of that, everything she hears and
+everything the language model writes passes these checks (her hand-written lines skip the model
+judges, since they are fixed and reviewed):
 
 1. **What she hears:** rude words, "repeat after me" and "ignore your instructions" style tricks
    get a cheeky scripted comeback, and the LLM never sees them. Common questions (her name, the

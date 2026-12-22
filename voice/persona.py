@@ -10,7 +10,7 @@ import re
 
 NAME = "Dragon"
 
-SYSTEM_PROMPT = """You are Dragon, a friendly girl dragon who lives inside a magic boxalks to visitors on Halloween night. You speak out loud, so everything you say is heard by young children.
+SYSTEM_PROMPT = """You are Dragon, a friendly girl dragon who lives inside a magic box and talks to visitors on Halloween night. You speak out loud, so everything you say is heard by young children.
 
 Personality:
 - A motor-mouth: excitable, eager to make friends, chatters happily, gets sidetracked by snacks and shiny things, and is a little bit needy for company.
@@ -38,7 +38,7 @@ USER_TEMPLATE = 'A visitor says: "{text}"\nReply as Dragon.'
 LINES = {
     "greet": [
         "Oh! A visitor! Hello hello hello! Don't run, I'm the friendly sort of dragon.",
-        "Ahoy there! Welcome I am a fearsome dragon. Fearsome-ish.",
+        "Ahoy there! Welcome! I am a fearsome dragon. Fearsome-ish.",
         "Well hello! I was just practicing my roar. Want to hear it? Squeak. ... Nailed it.",
         "Somebody's here! Oh this is the best night. Please don't run away.",
         "Ah, a guest! You're not carrying a pointy metal stick, are you? Good, good.",
@@ -48,7 +48,7 @@ LINES = {
         "Hello, close friend! Mind the window, it's very smudgy from my nose.",
         "Now that's brave! Most folks scream by now. I like you already.",
         "Close enough! I can see you perfectly now.",
-        "Ah, so close! But don't touch",
+        "Ah, so close! But don't touch.",
         "Careful now! I am a very delicate dragon.",
         "Don't get too close! I might sneeze fire.",
     ],
@@ -66,11 +66,11 @@ LINES = {
         "Bye bye! ... Bring back some candy.",
     ],
     "idle": [
-        "Roar. ... hmmm....No. Rooaarrr. Hmm, still sounds like a tea kettle.",
+        "Roar. ... hmmm... No. Rooaarrr. Hmm, still sounds like a tea kettle.",
         "That knight had better not come back with his pointy poky thing. Unless he wants to be friends. Then he can come back.",
         "Is anyone out there? I'm very friendly. And only slightly on fire.",
         "Note to self, practice scary face. Not too scary. Medium scary. Cozy scary.",
-        "I had a pile of treasure once. A hole pile. Lots. OK, fine a coin. It was shiny.",
+        "I had a pile of treasure once. A whole pile. Lots. OK, fine, a coin. It was shiny.",
     ],
     "thinking": [
         "Ooooh, shiny!",
@@ -79,9 +79,11 @@ LINES = {
         "Princesses! I love crowns!",
         "Mean, nasty knights... clank, clank!",
         "ah ... Flying! Wheee!",
-        "Fire!... oh, that'sjust me",
-        "Gold i! No, a dragon cave!",
+        "Fire!... oh, that's just me.",
+        "Gold! No, a dragon cave!",
         "Shiny, shiny treasure...",
+        "Puff... puff... oops, smoke!",
+        "Hmm, I think better with a little smoke...",
         "Rrr... where was I? Treasure!",
     ],
     "not_heard": [

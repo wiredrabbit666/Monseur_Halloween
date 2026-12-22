@@ -30,8 +30,8 @@ def load(opts):
         perth.PerthImplicitWatermarker = perth.DummyWatermarker
     device = opts["device"]
     if device == "cuda" and not torch.cuda.is_available():
-        print("[tts] no CUDA GPU, falling back to the CPU (slow)", file=sys.stderr)
-        device = "cpu"
+        # far too slow on the CPU for a conversation: let the voice use Kokoro
+        raise RuntimeError("no CUDA GPU (set tts_device to 'cpu' to force the slow CPU anyway)")
     if opts["model"] == "turbo":
         from chatterbox.tts_turbo import ChatterboxTurboTTS as Model
         # pyloudnorm hands back float64 under numpy 2, which the model rejects
@@ -56,7 +56,11 @@ def main():
     opts = json.loads(sys.argv[1])
     out = sys.stdout.buffer
     sys.stdout = sys.stderr  # library chatter must not end up in the pipe
-    speak, rate, device = load(opts)
+    try:
+        speak, rate, device = load(opts)
+    except Exception as e:  # tell the voice why, so it can fall back to Kokoro
+        send(out, {"error": repr(e)})
+        return
     send(out, {"ready": True, "rate": rate, "device": device})
     for line in sys.stdin.buffer:
         try:

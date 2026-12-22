@@ -2,8 +2,10 @@
 where speech starts and stops, and faster-whisper to turn it into text."""
 
 import collections
+import logging
 import queue
 import threading
+import time
 import warnings
 
 import numpy as np
@@ -17,8 +19,10 @@ from .audio import find_device, resample
 # silero-vad loads a TorchScript model, which warns on Python 3.14 but works
 warnings.filterwarnings("ignore", message=".*torch.jit.load.*")
 
+log = logging.getLogger("dragon")
 RATE = 16000
 CHUNK = 512  # samples per VAD step at 16 kHz (32 ms)
+STALL_S = 3.0  # no audio at all from the mic this long: reopen it
 
 
 class Ears(threading.Thread):
@@ -39,16 +43,41 @@ class Ears(threading.Thread):
         self.running = True
 
     def run(self):
+        """Listens until stopped. If the microphone fails or goes silent (a
+        loose cable, a driver hiccup), it is reopened rather than leaving her
+        deaf for the rest of the night."""
+        while self.running:
+            try:
+                self._listen()
+            except Exception as e:
+                log.error("microphone trouble, reopening in 2 s: %s", e)
+                if self.on_speech:
+                    self.on_speech(False)
+                time.sleep(2)
+                try:
+                    self.device = find_device(self.cfg.mic, "input")
+                    self.in_rate = int(sd.query_devices(self.device, "input")["default_samplerate"])
+                except Exception as e:
+                    log.error("microphone not found: %s", e)
+
+    def _listen(self):
+        while not self._raw.empty():  # stale audio from a stream that failed
+            self._raw.get_nowait()
+        self.vad.reset_states()
         with sd.InputStream(samplerate=self.in_rate, channels=1, dtype="float32",
                             device=self.device, callback=lambda d, *_: self._raw.put(d[:, 0].copy())):
             pending = np.zeros(0, np.float32)
             preroll = collections.deque(maxlen=10)  # ~0.3 s kept from before speech starts
             speech = None
+            last_block = time.monotonic()
             while self.running:
                 try:
                     block = self._raw.get(timeout=0.2)
                 except queue.Empty:
+                    if time.monotonic() - last_block > STALL_S:
+                        raise RuntimeError(f"no sound from the microphone for {STALL_S:.0f} s")
                     continue
+                last_block = time.monotonic()
                 if not self.can_listen():
                     if speech is not None and self.on_speech:
                         self.on_speech(False)

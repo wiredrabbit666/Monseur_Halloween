@@ -6,9 +6,11 @@ import hashlib
 import json
 import logging
 import os
+import queue
 import re
 import subprocess
 import threading
+import time
 
 import numpy as np
 import sounddevice as sd
@@ -25,7 +27,9 @@ class ChatterboxTTS:
     """Chatterbox: an LLM-style speech model that copies the delivery of a
     reference recording, not just its sound, so she can be excited or sulky.
     Too slow for the CPU, so it runs on the GPU in its own Python
-    (voice/tts_server.py), and this talks to it over a pipe."""
+    (voice/tts_server.py), and this talks to it over a pipe. Every wait on the
+    helper has a time limit: if it hangs or dies it is killed, and the Mouth
+    switches to Kokoro."""
 
     def __init__(self, cfg):
         python = ROOT / ".venv-tts" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -35,23 +39,72 @@ class ChatterboxTTS:
         opts = {"model": cfg.chatterbox_model, "device": cfg.tts_device, "ref": str(ref),
                 "exaggeration": cfg.exaggeration, "cfg_weight": cfg.cfg_weight}
         self.key = f"chatterbox-{json.dumps(opts, sort_keys=True)}-{ref.stat().st_mtime_ns}"
+        self.timeout = cfg.tts_timeout_s
+        self._closed = False
         # stderr is shared, so its progress output shows up in the console
         self.proc = subprocess.Popen([str(python), "-m", "voice.tts_server", json.dumps(opts)],
                                      cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        hello = self.proc.stdout.readline()
-        if not hello:
-            raise RuntimeError("the Chatterbox helper exited while loading; see the messages above")
-        hello = json.loads(hello)
+        # pipes can't be read with a timeout on Windows, so a thread reads them
+        self._replies = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+        hello, _ = self._reply(cfg.tts_start_timeout_s, "loading")
+        if "error" in hello:
+            self.close()
+            raise RuntimeError(f"chatterbox: {hello['error']}")
         self.rate = hello["rate"]
         log.info("chatterbox (%s) ready on %s", cfg.chatterbox_model, hello["device"])
 
+    def _read(self):
+        out = self.proc.stdout
+        try:
+            while True:
+                line = out.readline()
+                if not line:
+                    break
+                head, audio = json.loads(line), None
+                if "n" in head:
+                    data = out.read(head["n"] * 4)
+                    if len(data) < head["n"] * 4:
+                        break
+                    audio = np.frombuffer(data, "<f4")
+                self._replies.put((head, audio))
+        except Exception as e:
+            log.error("chatterbox pipe: %s", e)
+        self._replies.put(None)
+
+    def _reply(self, timeout, what):
+        try:
+            msg = self._replies.get(timeout=timeout)
+        except queue.Empty:
+            self.close()
+            raise RuntimeError(f"chatterbox: no answer after {timeout:.0f} s while {what}") from None
+        if msg is None:
+            self.close()
+            raise RuntimeError("chatterbox: the helper exited; see the messages above")
+        return msg
+
+    @property
+    def alive(self):
+        return not self._closed and self.proc.poll() is None
+
+    def close(self):
+        self._closed = True  # a killed process can look alive for a moment
+        if self.proc.poll() is None:
+            self.proc.kill()
+
     def __call__(self, text):
-        self.proc.stdin.write((json.dumps({"text": text}) + "\n").encode())
-        self.proc.stdin.flush()
-        head = json.loads(self.proc.stdout.readline())
+        if not self.alive:
+            raise RuntimeError("chatterbox: the helper is not running")
+        try:
+            self.proc.stdin.write((json.dumps({"text": text}) + "\n").encode())
+            self.proc.stdin.flush()
+        except OSError as e:
+            self.close()
+            raise RuntimeError(f"chatterbox: {e}") from e
+        head, audio = self._reply(self.timeout, "speaking")
         if "error" in head:
             raise RuntimeError(f"chatterbox: {head['error']}")
-        return np.frombuffer(self.proc.stdout.read(head["n"] * 4), "<f4")
+        return audio
 
 
 class KokoroTTS:
@@ -112,6 +165,7 @@ class Mouth:
     def __init__(self, cfg, level=None):
         """level: optional shared float (multiprocessing.Value) that follows
         the loudness of what's playing, for the eyes."""
+        self.cfg = cfg
         self.tts = load_tts(cfg)
         self.rate = self.tts.rate
         self.volume = cfg.volume
@@ -127,6 +181,8 @@ class Mouth:
         self.level = level
         self._cache = {}
         self._render_lock = threading.Lock()  # one line at a time through the TTS and effects
+        self._waiting = 0  # live lines waiting for the TTS; the background renders give way
+        self._waiting_lock = threading.Lock()
         self._lock = threading.Lock()
         self._stream = None
         self._audio, self._pos = None, 0
@@ -135,68 +191,119 @@ class Mouth:
         self.done = threading.Event()
         self.done.set()
 
+    def _tts(self, text):
+        try:
+            return self.tts(text)
+        except Exception:
+            if getattr(self.tts, "alive", True):
+                raise  # one bad line; the voice itself is fine
+            log.error("Chatterbox stopped working, switching to Kokoro for the rest of the night")
+            self.tts = KokoroTTS(self.cfg)
+            self.rate = self.tts.rate
+            return self.tts(text)
+
     def _synthesize(self, text):
         """Raw TTS audio, kept on disk: Chatterbox takes a second or more per
         sentence, and the scripted lines never change."""
-        name = hashlib.sha1(f"{self.tts.key}\n{text}".encode()).hexdigest()
-        path = CACHE_DIR / f"{name}.npy"
-        if path.exists():
-            return np.load(path)
-        audio = np.asarray(self.tts(text), np.float32)
+        def path():
+            name = hashlib.sha1((self.tts.key + "\n" + text).encode()).hexdigest()
+            return CACHE_DIR / f"{name}.npy"
+        if path().exists():
+            return np.load(path())
+        audio = np.asarray(self._tts(text), np.float32)
         CACHE_DIR.mkdir(exist_ok=True)
-        np.save(path, audio)
+        np.save(path(), audio)  # path() again: the voice may have just changed
         return audio
 
-    def render(self, text):
-        """Text -> float32 mono audio at the output device's rate (cached)."""
-        with self._render_lock:
-            if text not in self._cache:
-                audio = self._synthesize(text) * self.volume
-                audio = np.concatenate([audio, np.zeros(int(self.rate * 0.4), np.float32)])  # reverb tail
-                audio = self.fx(audio[None, :].astype(np.float32), self.rate)[0]
-                if len(self._cache) > 300:
-                    self._cache.clear()
-                self._cache[text] = resample(audio, self.rate, self.out_rate)
-            return self._cache[text]
+    def render(self, text, background=False):
+        """Text -> float32 mono audio at the output device's rate (cached).
+        Background renders wait while a live line needs the TTS."""
+        if background:
+            while self._waiting:
+                time.sleep(0.05)
+        else:
+            with self._waiting_lock:
+                self._waiting += 1
+        try:
+            with self._render_lock:
+                if text not in self._cache:
+                    audio = self._synthesize(text) * self.volume
+                    audio = np.concatenate([audio, np.zeros(int(self.rate * 0.4), np.float32)])  # reverb tail
+                    audio = self.fx(audio[None, :].astype(np.float32), self.rate)[0]
+                    if len(self._cache) > 300:
+                        self._cache.clear()
+                    self._cache[text] = resample(audio, self.rate, self.out_rate)
+                return self._cache[text]
+        finally:
+            if not background:
+                with self._waiting_lock:
+                    self._waiting -= 1
 
     def prerender(self, lines):
         """Renders the scripted lines in the background, so they play at once."""
         def work():
+            failed = 0
             for line in lines:
                 for chunk in chunks(line):
-                    self.render(chunk)
-            log.info("scripted lines ready")
+                    try:
+                        self.render(chunk, background=True)
+                    except Exception as e:
+                        failed += 1
+                        log.error("couldn't pre-render %r: %s", chunk, e)
+            log.info("scripted lines ready%s", f" ({failed} failed)" if failed else "")
         threading.Thread(target=work, daemon=True).start()
 
     def say(self, text):
-        """Start speaking once the first sentence is ready and return; done is
-        set when finished."""
+        """Start speaking in the background and return at once; done is set
+        when finished (or if it fails), and stop() cuts it off at any point."""
         parts = chunks(text)
         if not parts:
             return
-        first = self.render(parts[0])
         self.stop()
         with self._lock:
             self._line += 1
-            self._audio, self._pos, self._more = first, 0, len(parts) > 1
+            line = self._line
             self.done.clear()
-            self._stream = sd.OutputStream(samplerate=self.out_rate, channels=1, dtype="float32",
-                                           device=self.device, callback=self._callback,
-                                           finished_callback=self._finished)
-            self._stream.start()
-        if self._more:
-            threading.Thread(target=self._render_rest, args=(parts[1:], self._line), daemon=True).start()
+        threading.Thread(target=self._speak, args=(parts, line), daemon=True).start()
 
-    def _render_rest(self, parts, line):
-        for part in parts:
-            audio = self.render(part)
+    def _speak(self, parts, line):
+        try:
+            first = self.render(parts[0])
             with self._lock:
                 if line != self._line:
                     return
-                self._audio = np.concatenate([self._audio, audio])
-        with self._lock:
-            if line == self._line:
-                self._more = False
+                self._audio, self._pos, self._more = first, 0, len(parts) > 1
+                stream = sd.OutputStream(samplerate=self.out_rate, channels=1, dtype="float32",
+                                         device=self.device, callback=self._callback,
+                                         finished_callback=lambda: self._finished(line))
+                try:
+                    stream.start()
+                except Exception:
+                    stream.close()
+                    raise
+                self._stream = stream
+            for part in parts[1:]:
+                try:
+                    audio = self.render(part)
+                except Exception as e:  # skip the sentence rather than hang mid-line
+                    log.error("couldn't speak %r: %s", part, e)
+                    continue
+                with self._lock:
+                    if line != self._line:
+                        return
+                    self._audio = np.concatenate([self._audio, audio])
+        except Exception as e:
+            log.error("couldn't speak %r: %s", parts[0], e)
+        finally:
+            # whatever happened, the line must end: playback stops once the
+            # audio runs out, and with no stream at all she is done now
+            with self._lock:
+                current = line == self._line
+                if current:
+                    self._more = False
+                no_stream = self._stream is None
+            if current and no_stream:
+                self._finished(line)
 
     @property
     def speaking(self):
@@ -207,8 +314,11 @@ class Mouth:
             self._line += 1
             stream, self._stream = self._stream, None
         if stream is not None:
-            stream.abort()
-            stream.close()
+            try:
+                stream.abort()
+                stream.close()
+            except Exception as e:
+                log.error("speaker: %s", e)
         self._finished()
 
     def _callback(self, out, frames, _time, _status):
@@ -227,7 +337,11 @@ class Mouth:
         if len(chunk) < frames and not more:
             raise sd.CallbackStop
 
-    def _finished(self):
+    def _finished(self, line=None):
+        """line: the line whose stream ended; a stream that was cut off
+        mustn't mark the next line as done."""
+        if line is not None and line != self._line:
+            return
         if self.level is not None:
             self.level.value = 0.0
         self.done.set()

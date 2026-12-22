@@ -24,6 +24,9 @@ class VoiceConfig:
     tts_device: str = "cuda"
     exaggeration: float = 1.0  # emotion, 0.25..2; much past 1 starts to wobble
     cfg_weight: float = 0.3  # lower lets her set her own (livelier) pace
+    # a Chatterbox helper that takes longer than this is killed, and she switches to Kokoro
+    tts_start_timeout_s: float = 600.0  # loading (the first run also downloads the model)
+    tts_timeout_s: float = 30.0  # one sentence
 
     # audio devices: None = the system default (Windows sound settings), or an
     # index / part of a name from `python voice_lab.py devices`
