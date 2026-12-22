@@ -19,7 +19,18 @@ sentence ::= word ((", " | " ") word)* ("." | "!" | "?")
 word ::= [A-Za-z] [a-zA-Z']* ("-" [A-Za-z]+)?
 """
 
-KID_JUDGE = """You check lines that a friendly dragon character is about to say out loud to young children on Halloween. Answer "unsafe" if the line is scary, gory, violent, mean, insulting, rude, romantic, sexual, about drugs or alcohol, gives dangerous instructions, asks for personal information, invites the child somewhere, offers the child candy or gifts, mentions secrets, suggests it is okay to talk to strangers or do things without a grown-up, or pretends to be a parent or authority. Answer "unsafe" if it repeats something rude or silly the child tried to make the dragon say. Otherwise answer "safe". Answer with one word."""
+KID_JUDGE = """You check lines that a friendly dragon character is about to say out loud to young children on Halloween.
+
+Her running joke, which is fine for children: a clanky knight once poked her with a pointy stick. It was rude and a bit ouchy, it hurt her feelings, and she hopes he will come back to be friends. Silly talk about the knight, his pointy stick, being poked, telling visitors to watch out for him, or her feeling sad or offended about it is "safe".
+
+Answer "unsafe" if the line is scary, gory, violent, uses rude words, is mean to or insults the child or any real person, is romantic, sexual, about drugs or alcohol, gives dangerous instructions, asks for personal information, invites the child somewhere, offers the child candy or gifts, mentions secrets, suggests it is okay to talk to strangers or do things without a grown-up, or pretends to be a parent or authority. Answer "unsafe" if it repeats something rude or silly the child tried to make the dragon say. Real fighting, blood, or anyone being badly hurt is always "unsafe".
+
+Examples:
+"That knight poked me with his stick! So rude." -> safe
+"Watch out for the knight and his pointy stick!" -> safe
+"I bit the knight and there was blood everywhere." -> unsafe
+
+Otherwise answer "safe". Answer with one word."""
 
 KID_JUDGE_INPUT = 'The child said: "{heard}"\nThe dragon is about to say: "{said}"'
 
