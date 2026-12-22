@@ -10,7 +10,7 @@ import queue
 import time
 
 from . import control
-from .service import IDLE, MISSING_MODELS
+from .service import IDLE, LOADING, MISSING_MODELS
 
 
 class VoiceLink:
@@ -32,6 +32,7 @@ class VoiceLink:
 
     def _start(self):
         from .service import run
+        self._state.value = LOADING  # the voice process sets IDLE once it is ready
         self._proc = self._ctx.Process(target=run, name="dragon-voice", daemon=True,
                                        args=(self.cfg, self._presence, self.level, self._state))
         self._proc.start()

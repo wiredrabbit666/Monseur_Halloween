@@ -23,7 +23,7 @@ from focus import Camera, FocusConfig, FocusTracker
 from focus.overlay import draw_points
 from voice.config import VoiceConfig
 from voice.link import VoiceLink
-from voice.service import SPEAKING, THINKING
+from voice.service import LOADING, SPEAKING, THINKING
 
 WINDOW = "M. Halloween - D. Hanisko"
 # FUR = (18, 16, 22) # dark purple grey background
@@ -82,6 +82,17 @@ SPEAK_GLOW = 0.9
 RIPPLE_S = 0.35
 VOICE_LAG_S = 0.1
 GLOW_RINGS = 48  # radial steps of the ripple
+# asleep (while the voice loads): the lids drift between SLEEP_LID[0] and
+# SLEEP_LID[1] of fully open and back every SLEEP_BREATH_S; the eyes follow
+# with SLEEP_GAZE_S lag, blink SLEEP_BLINK times slower, and lose most of
+# their tilt (SLEEP_TILT), which would make nearly closed eyes look angry.
+# LID_S is how quickly lids and tilt settle when she falls asleep or wakes.
+SLEEP_LID = (0.01, 0.12)
+SLEEP_BREATH_S = 8.0
+SLEEP_GAZE_S = 1.5
+SLEEP_BLINK = 5.0
+SLEEP_TILT = 0.2
+LID_S = 0.6
 SHIFT = 4  # sub-pixel bits for cv2 drawing, keeps slow gaze motion smooth
 ONE = 1 << SHIFT
 
@@ -172,6 +183,61 @@ class VoiceGlow:
         return (self.dim * (1 + SPEAK_GLOW * wave)).astype(np.float32)
 
 
+class EyeState:
+    """How the eyes behave in one of Dragon's states. To add a state,
+    subclass this, override what differs, and choose it in pick_state."""
+    name = "awake"
+    blink_s = BLINK_S  # how long one blink takes
+    blink_gap_s = (2.5, 7.0)  # random wait between blinks
+    gaze_s = 0.07  # how quickly the eyes catch up with what they look at
+    tilt = 1.0  # fraction of the eyes' slant
+
+    def lid(self, now):
+        """How far the lids open between blinks: 0 closed, 1 fully open."""
+        return 1.0
+
+    def look(self, target, pupil, voice):
+        """Where the eyes look and how wide the pupils are, given where they
+        would look and how wide they would be when following the visitor."""
+        return target, pupil
+
+
+class Awake(EyeState):
+    def look(self, target, pupil, voice):
+        if voice.state == THINKING:
+            # glances up and to the side while she thinks of an answer
+            return np.array([0.45, -0.6]), 0.4
+        if voice.state == SPEAKING:
+            # pupils open a little with her voice
+            return target, min(0.45, pupil + 0.12 * voice.level.value)
+        return target, pupil
+
+
+class Asleep(EyeState):
+    """Waiting for the voice to load: drowsy lids that slowly open a little
+    and sink again, slow blinks, and eyes that drift after the visitor."""
+    name = "asleep"
+    blink_s = BLINK_S * SLEEP_BLINK
+    gaze_s = SLEEP_GAZE_S
+    tilt = SLEEP_TILT
+
+    def lid(self, now):
+        lo, hi = SLEEP_LID
+        return lo + (hi - lo) * (1 - math.cos(2 * math.pi * now / SLEEP_BREATH_S)) / 2
+
+    def look(self, target, pupil, voice):
+        return target, 0.45  # relaxed, wide pupils
+
+
+AWAKE, ASLEEP = Awake(), Asleep()
+
+
+def pick_state(voice):
+    """Dragon's state for the eyes. With the voice off or crashed she stays
+    awake: only a voice that is on its way makes her wait asleep."""
+    return ASLEEP if voice.state == LOADING else AWAKE
+
+
 def fp(x, y):
     return int(round(x * ONE)), int(round(y * ONE))
 
@@ -203,17 +269,17 @@ class CatEyes:
             self._irises[key] = make_iris(r, key * step, r * PUPIL_SIZE[1])
         return self._irises[key]
 
-    def render(self, gaze, pupil, openness, glow=None):
+    def render(self, gaze, pupil, openness, glow=None, slant=1.0):
         """gaze: (x, y) in [-1, 1]; pupil: slit half-width as a fraction of
         the iris radius; openness: 1 open, 0 closed; glow: iris brightness
-        per ring from VoiceGlow, or None."""
+        per ring from VoiceGlow, or None; slant: fraction of the eyes' tilt."""
         canvas = np.full((self.h, self.w, 3), FUR, np.uint8)
         pw = max(2.0, self.iris_r * pupil * PUPIL_SIZE[0])
         iris, alpha = self._iris(pw)
         if glow is not None:  # both eyes share one lit iris
             iris = np.minimum(iris * glow[self._ring][..., None], 255)
         for center, tilt in self.eyes:
-            self._eye(canvas, center, tilt, gaze, pw, iris, alpha, openness)
+            self._eye(canvas, center, tilt * slant, gaze, pw, iris, alpha, openness)
         return canvas
 
     def _lids(self, c, tilt, upper, lower):
@@ -368,6 +434,9 @@ def main():
     pupil = 0.45
     idle_target, next_wander = np.zeros(2), 0.0
     next_blink, blink_start = time.monotonic() + 2.0, None
+    mood = pick_state(voice)
+    lid, tilt = mood.lid(time.monotonic()), mood.tilt
+    blink_s = BLINK_S
     last = time.monotonic()
     try:
         while True:
@@ -376,6 +445,10 @@ def main():
             points, primary, frame = worker.snapshot()
             target_pt = next((p for p in points if p.track_id == primary), None)
             voice.update(target_pt, now)
+            state = pick_state(voice)
+            if state is not mood:
+                print(f"[dragon] {mood.name} -> {state.name}")
+                mood = state
 
             if target_pt is not None:
                 x = 1 - target_pt.x if mirror else target_pt.x
@@ -387,31 +460,28 @@ def main():
                     idle_target = np.array([random.uniform(-0.4, 0.4), random.uniform(-0.2, 0.2)])
                     next_wander = now + random.uniform(1.5, 4.0)
                 target, pupil_target = idle_target, 0.45
-            if voice.state == THINKING:
-                # glances up and to the side while she thinks of an answer
-                target, pupil_target = np.array([0.45, -0.6]), 0.4
-            elif voice.state == SPEAKING:
-                # pupils open a little with her voice
-                pupil_target = min(0.45, pupil_target + 0.12 * voice.level.value)
+            target, pupil_target = mood.look(target, pupil_target, voice)
             norm = np.linalg.norm(target)
             if norm > 1:
                 target = target / norm
-            gaze = smooth(gaze, target, dt, 0.07)
+            gaze = smooth(gaze, target, dt, mood.gaze_s)
             pupil = smooth(pupil, pupil_target, dt, 0.35)
 
-            openness = 1.0
+            lid = smooth(lid, mood.lid(now), dt, LID_S)
+            tilt = smooth(tilt, mood.tilt, dt, LID_S)
+            openness = lid
             if blink_start is None and now >= next_blink:
-                blink_start = now
+                blink_start, blink_s = now, mood.blink_s
             if blink_start is not None:
-                phase = (now - blink_start) / BLINK_S
+                phase = (now - blink_start) / blink_s
                 if phase >= 1:
-                    blink_start, next_blink = None, now + random.uniform(2.5, 7.0)
+                    blink_start, next_blink = None, now + random.uniform(*mood.blink_gap_s)
                 else:
-                    openness = 1 - math.sin(math.pi * phase)
+                    openness = lid * (1 - math.sin(math.pi * phase))
 
             level = voice.level.value if voice.alive else 0.0  # a crash can leave it set
             lit = glow.update(voice.state == THINKING, level, now, dt)
-            img = eyes.render(gaze, pupil, openness, lit)
+            img = eyes.render(gaze, pupil, openness, lit, tilt)
             if show_cam and frame is not None:
                 view = frame.copy()
                 draw_points(view, points, primary, labels=False)

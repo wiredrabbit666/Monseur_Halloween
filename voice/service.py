@@ -16,8 +16,8 @@ from .config import LOG_DIR
 from .dragon import Dragon
 from .persona import all_lines
 
-IDLE, LISTENING, THINKING, SPEAKING = range(4)
-STATE_NAMES = ("idle", "listening", "thinking", "speaking")
+IDLE, LISTENING, THINKING, SPEAKING, LOADING = range(5)
+STATE_NAMES = ("idle", "listening", "thinking", "speaking", "loading")
 MISSING_MODELS = 2  # exit code: not worth restarting
 
 log = logging.getLogger("dragon")
@@ -97,7 +97,7 @@ class Voice:
 
         self.cfg, self.presence_q, self.shared_state = cfg, presence_q, state
         self.mode = control.read_mode()
-        control.write_status(mode=self.mode, state="loading")
+        self.set_state(LOADING)  # the eyes sleep until she is ready
         log.info("loading voice models...")
         t = time.monotonic()
         self.mouth = Mouth(cfg, level)
