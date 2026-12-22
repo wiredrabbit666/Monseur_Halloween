@@ -177,7 +177,9 @@ class Mouth:
             Limiter(threshold_db=-1.0),
         ])
         self.device = find_device(cfg.speaker, "output")
-        self.out_rate = int(sd.query_devices(self.device, "output")["default_samplerate"])
+        speaker = sd.query_devices(self.device, "output")
+        self.out_rate = int(speaker["default_samplerate"])
+        log.info("speaker: %s", speaker["name"])
         self.level = level
         self._cache = {}
         self._render_lock = threading.Lock()  # one line at a time through the TTS and effects
@@ -268,6 +270,7 @@ class Mouth:
 
     def _speak(self, parts, line):
         try:
+            t0 = time.monotonic()
             first = self.render(parts[0])
             with self._lock:
                 if line != self._line:
@@ -282,6 +285,7 @@ class Mouth:
                     stream.close()
                     raise
                 self._stream = stream
+            log.info("sound started after %.1fs", time.monotonic() - t0)
             for part in parts[1:]:
                 try:
                     audio = self.render(part)

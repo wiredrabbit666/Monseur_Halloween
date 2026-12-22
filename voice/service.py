@@ -114,6 +114,7 @@ class Voice:
         self.quiet_until = 0.0
         self.thinking = False
         self.last_reaction = 0.0
+        self.engaged = False  # she has spoken to the current visitor: only then say goodbye
         self.next_idle = time.monotonic() + random.uniform(*cfg.idle_chatter_s)
         self.ears = Ears(cfg, self.heard, self.can_listen, self.on_speech)
         self.ears.start()
@@ -151,6 +152,7 @@ class Voice:
         if not text or self.mode not in ("on", "scripted"):
             return
         log.info("said (%s): %s", why, text)
+        self.engaged = why not in ("leave", "idle")
         self.set_state(SPEAKING, said=text)
         self.mouth.say(text)
 
@@ -198,6 +200,8 @@ class Voice:
         # an answer in progress beats a reaction, and reactions don't pile up
         if self.mouth.speaking:
             return
+        if event == "leave" and not self.engaged:
+            return  # the camera lost and found them again: no goodbye for a hello she never said
         if event != "leave" and now - self.last_reaction < self.cfg.reaction_cooldown_s:
             return
         self.last_reaction = now
